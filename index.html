@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Free Earth Tracker</title>
+<meta name="description" content="A free interactive 3D Earth with satellite orbital positions and live aircraft data.">
+<style>
+:root{color-scheme:dark;--bg:#050b16;--panel:rgba(8,18,34,.88);--line:rgba(120,190,255,.2);--cyan:#52d9ff;--amber:#ffbd59;--muted:#9ab0c8}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:Inter,system-ui,Arial,sans-serif;color:#eef7ff}
+#globeViz{position:absolute;inset:0}canvas{display:block}
+header{position:absolute;z-index:5;top:14px;left:16px;right:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none}
+.brand,.status{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(14px);border-radius:14px;padding:10px 14px;pointer-events:auto;box-shadow:0 8px 28px #0005}
+.brand b{font-size:15px;letter-spacing:.12em}.brand small{display:block;color:var(--muted);font-size:10px;margin-top:3px;letter-spacing:.1em}
+.status{font-size:11px;color:#cde6ff}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f0b54a;margin-right:7px}.dot.ok{background:#52e2a0}
+.panel{position:absolute;z-index:5;left:16px;top:96px;width:min(300px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px;backdrop-filter:blur(16px);box-shadow:0 12px 40px #0006}
+.panel h2{font-size:11px;letter-spacing:.16em;color:#9bc8ed;margin:0 0 13px}.metric{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #ffffff12;font-size:12px}.metric:last-of-type{border:0}.metric strong{font-size:17px;font-variant-numeric:tabular-nums}.cyan{color:var(--cyan)}.amber{color:var(--amber)}
+.toggle{display:flex;align-items:center;gap:9px;margin-top:12px;font-size:12px;color:#d8e9f8}.toggle input{accent-color:#4bd7ff}
+.actions{display:flex;gap:8px;margin-top:14px}.actions button{flex:1;border:1px solid var(--line);background:#10243b;color:#e9f7ff;border-radius:9px;padding:9px 7px;font-size:11px;cursor:pointer}.actions button:active{transform:scale(.98)}
+#detail{position:absolute;z-index:5;right:16px;bottom:18px;width:min(270px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px 15px;backdrop-filter:blur(14px);font-size:11px;color:#b8cce0}
+#detail b{display:block;color:white;font-size:13px;margin-bottom:5px}#detail span{color:var(--muted)}
+#notice{position:absolute;z-index:6;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100vw - 32px);background:#13243a;border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:#c8dcee;font-size:11px;text-align:center}
+.legend{display:flex;gap:12px;margin-top:12px;font-size:10px;color:var(--muted)}.swatch{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
+@media(max-width:600px){header{top:9px;left:9px;right:9px}.brand,.status{padding:8px 10px}.brand b{font-size:12px}.status{font-size:9px}.panel{top:75px;left:9px;width:210px;padding:11px}.panel h2{font-size:9px}.metric{padding:7px 0;font-size:10px}.metric strong{font-size:14px}.toggle{font-size:10px;margin-top:8px}.actions button{font-size:9px;padding:8px 4px}#detail{right:9px;bottom:12px;width:210px;font-size:10px}#notice{bottom:12px;font-size:9px;max-width:calc(100vw - 240px);left:auto;right:9px;transform:none}}
+</style>
+</head>
+<body>
+<div id="globeViz"></div>
+<header><div class="brand"><b>EARTH / TRACKER</b><small>OPEN DATA · REAL ORBITAL ELEMENTS</small></div><div class="status"><span id="health" class="dot"></span><span id="statusText">CONNECTING TO OPEN DATA…</span></div></header>
+<aside class="panel">
+<h2>GLOBAL OBJECT TRACKING</h2>
+<div class="metric"><span>Tracked satellites</span><strong class="cyan" id="satCount">—</strong></div>
+<div class="metric"><span>Aircraft in range</span><strong class="amber" id="airCount">—</strong></div>
+<div class="metric"><span>Last orbital update</span><span id="satTime">Waiting</span></div>
+<div class="metric"><span>Aircraft update</span><span id="airTime">Waiting</span></div>
+<label class="toggle"><input id="showSat" type="checkbox" checked> Satellites</label>
+<label class="toggle"><input id="showAir" type="checkbox" checked> Aircraft</label>
+<div class="actions"><button id="refresh">Refresh data</button><button id="locate">Use my location</button></div>
+<div class="legend"><span><i class="swatch" style="background:#52d9ff"></i>Satellite</span><span><i class="swatch" style="background:#ffbd59"></i>Aircraft</span></div>
+</aside>
+<div id="detail"><b>SELECT AN OBJECT</b><span>Tap a satellite or aircraft marker to inspect its available data.</span></div>
+<div id="notice">Loading the 3D Earth and public tracking feeds…</div>
+<script type="module">
+import Globe from 'https://esm.sh/globe.gl@2.45.0';
+import * as satellite from 'https://esm.sh/satellite.js@6.0.1';
+const $=id=>document.getElementById(id);
+const earth=Globe()(document.getElementById('globeViz'))
+ .globeImageUrl('https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
+ .bumpImageUrl('https://unpkg.com/three-globe/example/img/earth-topology.png')
+ .backgroundImageUrl('https://unpkg.com/three-globe/example/img/night-sky.png')
+ .showAtmosphere(true).atmosphereColor('#4aaeff').atmosphereAltitude(.18)
+ .pointLat(d=>d.lat).pointLng(d=>d.lng).pointAltitude(d=>d.kind==='aircraft'?.012:.008)
+ .pointRadius(d=>d.kind==='aircraft'?.19:.11).pointColor(d=>d.kind==='aircraft'?'#ffbd59':'#52d9ff')
+ .pointLabel(d=>d.label).onPointClick(d=>showDetail(d));
+earth.pointOfView({lat:22,lng:78,altitude:2.15},0);
+earth.controls().autoRotate=true;earth.controls().autoRotateSpeed=.28;
+let sats=[],planes=[],center={lat:22,lon:78},lastSat=0,lastAir=0;
+const now=()=>new Date().toLocaleTimeString();
+function showDetail(d){
+ $('detail').innerHTML='<b>'+escapeHtml(d.name||d.flight||'Tracked object')+'</b><span>'+escapeHtml(d.kind==='satellite'?'Satellite · NORAD '+d.norad:'Aircraft · '+(d.flight||d.hex||'Unknown flight'))+'</span><br><span>Latitude: '+Number(d.lat).toFixed(3)+'° · Longitude: '+Number(d.lng).toFixed(3)+'°</span>'+(d.extra?'<br><span>'+escapeHtml(d.extra)+'</span>':'');
+}
+function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function redraw(){
+ const points=[...($('showSat').checked?sats:[]),...($('showAir').checked?planes:[])];
+ earth.pointsData(points);
+ $('satCount').textContent=sats.length.toLocaleString();
+ $('airCount').textContent=planes.length.toLocaleString();
+}
+function updateHealth(){
+ const ok=Date.now()-lastSat<20*60*1000 || Date.now()-lastAir<3*60*1000;
+ $('health').className='dot '+(ok?'ok':'');
+ $('statusText').textContent=ok?'OPEN DATA CONNECTED':'WAITING FOR DATA FEEDS';
+}
+async function loadSatellites(){
+ try{
+  const url='https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle';
+  const res=await fetch(url,{cache:'no-store'});if(!res.ok)throw new Error('CelesTrak HTTP '+res.status);
+  const raw=await res.text();const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),next=[];
+  for(let i=0;i+2<lines.length;i++){
+   if(!lines[i+1].startsWith('1 ')||!lines[i+2].startsWith('2 '))continue;
+   try{const rec=satellite.twoline2satrec(lines[i+1],lines[i+2]);if(rec.error)continue;next.push({name:lines[i].replace(/^0 /,''),norad:lines[i+1].slice(2,7).trim(),satrec:rec});i+=2;}catch{}
+  }
+  sats=next.map(s=>position(s)).filter(Boolean);lastSat=Date.now();$('satTime').textContent=now();redraw();updateHealth();
+  $('notice').textContent='Satellite positions calculated from current CelesTrak orbital elements.';
+ }catch(e){$('notice').textContent='Satellite feed unavailable right now: '+e.message+' — retry with Refresh data.';console.warn(e);}
+}
+function position(s){
+ try{
+  const date=new Date(),pv=satellite.propagate(s.satrec,date);if(!pv.position||typeof pv.position==='boolean')return null;
+  const gmst=satellite.gstime(date),geo=satellite.eciToGeodetic(pv.position,gmst);
+  const lat=satellite.degreesLat(geo.latitude),lng=satellite.degreesLong(geo.longitude);
+  if(!Number.isFinite(lat)||!Number.isFinite(lng))return null;
+  return {kind:'satellite',name:s.name,norad:s.norad,lat,lng,label:s.name+' · NORAD '+s.norad,extra:'Altitude: '+Math.round(geo.height) +' km'};
+ }catch{return null;}
+}
+let satRecords=[];
+async function refreshSat(){
+ try{
+  const res=await fetch('https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);
+  const lines=(await res.text()).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);satRecords=[];
+  for(let i=0;i+2<lines.length;i++)if(lines[i+1]?.startsWith('1 ')&&lines[i+2]?.startsWith('2 ')){try{satRecords.push({name:lines[i].replace(/^0 /,''),norad:lines[i+1].slice(2,7).trim(),satrec:satellite.twoline2satrec(lines[i+1],lines[i+2])});i+=2;}catch{}}
+  recalcSatellites();
+ }catch(e){$('notice').textContent='Could not load satellite feed. '+e.message;console.warn(e);}
+}
+function recalcSatellites(){
+ const date=new Date();sats=satRecords.map(s=>{
+  try{const pv=satellite.propagate(s.satrec,date);if(!pv.position||typeof pv.position==='boolean')return null;const geo=satellite.eciToGeodetic(pv.position,satellite.gstime(date));const lat=satellite.degreesLat(geo.latitude),lng=satellite.degreesLong(geo.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lng))return null;return {kind:'satellite',name:s.name,norad:s.norad,lat,lng,label:s.name+' · NORAD '+s.norad,extra:'Altitude: '+Math.round(geo.height)+' km'};}catch{return null;}
+ }).filter(Boolean);
+ lastSat=Date.now();$('satTime').textContent=now();redraw();updateHealth();
+}
+async function loadAircraft(){
+ try{
+  const u='https://api.adsb.lol/v2/lat/'+center.lat.toFixed(3)+'/lon/'+center.lon.toFixed(3)+'/dist/250';
+  const res=await fetch(u,{cache:'no-store'});if(!res.ok)throw Error('ADS-B HTTP '+res.status);
+  const data=await res.json();planes=(data.ac||[]).filter(a=>Number.isFinite(a.lat)&&Number.isFinite(a.lon)).map(a=>({kind:'aircraft',name:a.flight?.trim()||a.hex,flight:a.flight?.trim()||'',hex:a.hex,lat:a.lat,lng:a.lon,label:(a.flight?.trim()||a.hex)+' · '+(a.alt_baro??'alt n/a'),extra:'Altitude: '+(a.alt_baro??'unknown')+' · Speed: '+(a.gs??'unknown')+' kt · Track: '+(a.track??'unknown')+'°'}));
+  lastAir=Date.now();$('airTime').textContent=now();redraw();updateHealth();
+ }catch(e){$('airTime').textContent='Unavailable';$('notice').textContent='Aircraft feed unavailable from this network/API right now. Satellite tracking can still work. '+e.message;console.warn(e);}
+}
+async function refreshAll(){ $('notice').textContent='Refreshing public tracking feeds…';await Promise.allSettled([refreshSat(),loadAircraft()]);}
+$('refresh').addEventListener('click',refreshAll);
+$('showSat').addEventListener('change',redraw);$('showAir').addEventListener('change',redraw);
+$('locate').addEventListener('click',()=>{if(!navigator.geolocation){$('notice').textContent='Location is not supported by this browser.';return;}navigator.geolocation.getCurrentPosition(p=>{center={lat:p.coords.latitude,lon:p.coords.longitude};earth.pointOfView({lat:center.lat,lng:center.lon,altitude:2},1200);loadAircraft();},()=>{$('notice').textContent='Location permission was not granted; using the default India-centered view.';});});
+await refreshAll();
+setInterval(recalcSatellites,5000);
+setInterval(loadAircraft,30000);
+</script>
+</body></html>
