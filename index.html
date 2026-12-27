@@ -12,7 +12,7 @@ header{position:absolute;z-index:5;top:14px;left:16px;right:16px;display:flex;al
 .brand,.status{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(14px);border-radius:14px;padding:10px 14px;pointer-events:auto;box-shadow:0 8px 28px #0005}
 .brand b{font-size:15px;letter-spacing:.12em}.brand small{display:block;color:var(--muted);font-size:10px;margin-top:3px;letter-spacing:.1em}
 .status{font-size:11px;color:#cde6ff}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f0b54a;margin-right:7px}.dot.ok{background:#52e2a0}
-.panel{position:absolute;z-index:5;left:16px;top:96px;width:min(300px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px;backdrop-filter:blur(16px);box-shadow:0 12px 40px #0006}
+.panel{position:absolute;z-index:5;left:16px;bottom:16px;top:auto;width:min(300px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px;backdrop-filter:blur(16px);box-shadow:0 12px 40px #0006}
 .panel h2{font-size:11px;letter-spacing:.16em;color:#9bc8ed;margin:0 0 13px}.metric{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #ffffff12;font-size:12px}.metric:last-of-type{border:0}.metric strong{font-size:17px;font-variant-numeric:tabular-nums}.cyan{color:var(--cyan)}.amber{color:var(--amber)}
 .toggle{display:flex;align-items:center;gap:9px;margin-top:12px;font-size:12px;color:#d8e9f8}.toggle input{accent-color:#4bd7ff}
 .actions{display:flex;gap:8px;margin-top:14px}.actions button{flex:1;border:1px solid var(--line);background:#10243b;color:#e9f7ff;border-radius:9px;padding:9px 7px;font-size:11px;cursor:pointer}.actions button:active{transform:scale(.98)}
@@ -20,7 +20,7 @@ header{position:absolute;z-index:5;top:14px;left:16px;right:16px;display:flex;al
 #detail b{display:block;color:white;font-size:13px;margin-bottom:5px}#detail span{color:var(--muted)}
 #notice{position:absolute;z-index:6;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100vw - 32px);background:#13243a;border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:#c8dcee;font-size:11px;text-align:center}
 .legend{display:flex;gap:12px;margin-top:12px;font-size:10px;color:var(--muted)}.swatch{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
-@media(max-width:600px){header{top:9px;left:9px;right:9px}.brand,.status{padding:8px 10px}.brand b{font-size:12px}.status{font-size:9px}.panel{top:75px;left:9px;width:210px;padding:11px}.panel h2{font-size:9px}.metric{padding:7px 0;font-size:10px}.metric strong{font-size:14px}.toggle{font-size:10px;margin-top:8px}.actions button{font-size:9px;padding:8px 4px}#detail{right:9px;bottom:12px;width:210px;font-size:10px}#notice{bottom:12px;font-size:9px;max-width:calc(100vw - 240px);left:auto;right:9px;transform:none}}
+@media(max-width:600px){header{top:9px;left:9px;right:9px}.brand,.status{padding:8px 10px}.brand b{font-size:12px}.status{font-size:9px}.panel{bottom:10px;left:9px;top:auto;width:min(210px,calc(100vw - 18px));padding:11px;max-height:48vh;overflow-y:auto}.panel h2{font-size:9px}.metric{padding:7px 0;font-size:10px}.metric strong{font-size:14px}.toggle{font-size:10px;margin-top:8px}.actions button{font-size:9px;padding:8px 4px}#detail{right:9px;bottom:12px;width: min(210px,calc(100vw - 240px));font-size:10px}#notice{bottom:12px;font-size:9px;max-width:calc(100vw - 240px);left:auto;right:9px;transform:none}}
 </style>
 </head>
 <body>
@@ -108,12 +108,27 @@ function recalcSatellites(){
  lastSat=Date.now();$('satTime').textContent=now();redraw();updateHealth();
 }
 async function loadAircraft(){
- try{
-  const u='https://api.adsb.lol/v2/lat/'+center.lat.toFixed(3)+'/lon/'+center.lon.toFixed(3)+'/dist/250';
-  const res=await fetch(u,{cache:'no-store'});if(!res.ok)throw Error('ADS-B HTTP '+res.status);
-  const data=await res.json();planes=(data.ac||[]).filter(a=>Number.isFinite(a.lat)&&Number.isFinite(a.lon)).map(a=>({kind:'aircraft',name:a.flight?.trim()||a.hex,flight:a.flight?.trim()||'',hex:a.hex,lat:a.lat,lng:a.lon,label:(a.flight?.trim()||a.hex)+' · '+(a.alt_baro??'alt n/a'),extra:'Altitude: '+(a.alt_baro??'unknown')+' · Speed: '+(a.gs??'unknown')+' kt · Track: '+(a.track??'unknown')+'°'}));
-  lastAir=Date.now();$('airTime').textContent=now();redraw();updateHealth();
- }catch(e){$('airTime').textContent='Unavailable';$('notice').textContent='Aircraft feed unavailable from this network/API right now. Satellite tracking can still work. '+e.message;console.warn(e);}
+ const path=(base)=>base+'/v2/point/'+center.lat.toFixed(3)+'/'+center.lon.toFixed(3)+'/250';
+ const urls=[
+  'https://api.airplanes.live'+path(''),
+  'https://api.adsb.lol/v2/lat/'+center.lat.toFixed(3)+'/lon/'+center.lon.toFixed(3)+'/dist/250'
+ ];
+ let errors=[];
+ for(const url of urls){
+  try{
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+   const res=await fetch(url,{cache:'no-store',signal:controller.signal});clearTimeout(timer);
+   if(!res.ok)throw Error('HTTP '+res.status);
+   const data=await res.json();
+   const rows=data.ac||data.aircraft||[];
+   planes=rows.filter(a=>Number.isFinite(Number(a.lat))&&Number.isFinite(Number(a.lon))).map(a=>({kind:'aircraft',name:(a.flight||'').trim()||a.hex,flight:(a.flight||'').trim(),hex:a.hex,lat:Number(a.lat),lng:Number(a.lon),label:((a.flight||'').trim()||a.hex)+' · '+(a.alt_baro??'alt n/a'),extra:'Altitude: '+(a.alt_baro??'unknown')+' · Speed: '+(a.gs??'unknown')+' kt · Track: '+(a.track??'unknown')+'°'}));
+   lastAir=Date.now();$('airTime').textContent=now();redraw();updateHealth();
+   $('notice').textContent=planes.length?'Live aircraft feed connected ('+planes.length+' aircraft within 250 nm).':'Aircraft feed connected; no aircraft reported within 250 nautical miles.';
+   return;
+  }catch(e){errors.push(e.name==='AbortError'?'request timed out':e.message);console.warn('Aircraft source failed',url,e);}
+ }
+ planes=[];$('airTime').textContent='Unavailable';redraw();
+ $('notice').textContent='Aircraft feeds could not be reached from this browser/network ('+errors.join('; ')+'). Try Refresh data or switch network.';
 }
 async function refreshAll(){ $('notice').textContent='Refreshing public tracking feeds…';await Promise.allSettled([refreshSat(),loadAircraft()]);}
 $('refresh').addEventListener('click',refreshAll);
