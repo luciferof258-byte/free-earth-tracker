@@ -68,7 +68,7 @@ function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;',
 function redraw(){
  const points=[...($('showSat').checked?sats:[]),...($('showAir').checked?planes:[])];
  earth.htmlElementsData(points);
- $('satCount').textContent=sats.length.toLocaleString();
+ $('satCount').textContent=satRecords.length.toLocaleString()+(sats.length<satRecords.length?' · '+sats.length+' shown':'');
  $('airCount').textContent=planes.length.toLocaleString();
 }
 function updateHealth(){
@@ -100,7 +100,7 @@ function position(s){
 let satRecords=[];
 async function refreshSat(){await loadSatellites();}
 function recalcSatellites(){
- const date=new Date();sats=satRecords.map(s=>{
+ const date=new Date();sats=satRecords.slice(0,350).map(s=>{
   try{const pv=satellite.propagate(s.satrec,date);if(!pv.position||typeof pv.position==='boolean')return null;const geo=satellite.eciToGeodetic(pv.position,satellite.gstime(date));const lat=satellite.degreesLat(geo.latitude),lng=satellite.degreesLong(geo.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lng))return null;return {kind:'satellite',name:s.name,norad:s.norad,lat,lng,altitudeKm:geo.height,label:s.name+' · NORAD '+s.norad,extra:'Altitude: '+Math.round(geo.height)+' km'};}catch{return null;}
  }).filter(Boolean);
  lastSat=Date.now();$('satTime').textContent=now();redraw();updateHealth();
