@@ -1,7 +1,9 @@
-name: Deploy static site to GitHub Pages
+name: Refresh data and deploy Earth Tracker
 on:
   push:
     branches: ["main"]
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +21,75 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Restore cached satellite elements
+        id: sat-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/satellites.json
+          key: sat-elements-${{ github.run_id }}
+          restore-keys: |
+            sat-elements-
+      - name: Fetch public tracking snapshots
+        id: feeds
+        shell: bash
+        run: |
+          mkdir -p data .cache
+          python3 - <<'PY'
+          import json, os, time
+          p='.cache/satellites.json'
+          stale=True
+          if os.path.exists(p):
+              stale=(time.time()-os.path.getmtime(p)) >= 7200
+          print('SAT_STALE='+str(stale).lower())
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('sat_stale='+str(stale).lower()+'\\n')
+          PY
+          if [ "${{ steps.feeds.outputs.sat_stale }}" = "true" ] || [ ! -s .cache/satellites.json ]; then
+            curl -fLsS --retry 2 -A "FreeEarthTracker/1.0" "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=CSV" -o /tmp/sats.csv
+            python3 - <<'PY'
+          import csv, json
+          required=['OBJECT_NAME','OBJECT_ID','EPOCH','MEAN_MOTION','ECCENTRICITY','INCLINATION','RA_OF_ASC_NODE','ARG_OF_PERICENTER','MEAN_ANOMALY','EPHEMERIS_TYPE','CLASSIFICATION_TYPE','NORAD_CAT_ID','ELEMENT_SET_NO','REV_AT_EPOCH','BSTAR','MEAN_MOTION_DOT','MEAN_MOTION_DDOT']
+          numeric={'MEAN_MOTION','ECCENTRICITY','INCLINATION','RA_OF_ASC_NODE','ARG_OF_PERICENTER','MEAN_ANOMALY','EPHEMERIS_TYPE','NORAD_CAT_ID','ELEMENT_SET_NO','REV_AT_EPOCH','BSTAR','MEAN_MOTION_DOT','MEAN_MOTION_DDOT'}
+          out=[]
+          with open('/tmp/sats.csv',newline='',encoding='utf-8-sig') as f:
+              for row in csv.DictReader(f):
+                  obj={}
+                  for k in required:
+                      v=row.get(k,'')
+                      if v in ('',None): continue
+                      if k in numeric:
+                          try: v=int(v) if k in {'EPHEMERIS_TYPE','NORAD_CAT_ID','ELEMENT_SET_NO','REV_AT_EPOCH'} else float(v)
+                          except ValueError: continue
+                      obj[k]=v
+                  if all(k in obj for k in ['EPOCH','MEAN_MOTION','ECCENTRICITY','INCLINATION','RA_OF_ASC_NODE','ARG_OF_PERICENTER','MEAN_ANOMALY']):
+                      out.append(obj)
+          if not out: raise SystemExit('CelesTrak CSV contained no usable OMM records')
+          with open('.cache/satellites.json','w') as f: json.dump(out,f,separators=(',',':'))
+          print('Prepared',len(out),'satellite OMM records')
+          PY
+            touch .cache/satellites.json
+            echo "sat_updated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "sat_updated=false" >> "$GITHUB_OUTPUT"
+          fi
+          cp .cache/satellites.json data/satellites.json
+          curl -fLsS --retry 1 -A "FreeEarthTracker/1.0 (public educational tracker)" "https://opendata.adsb.fi/api/v3/lat/28.6/lon/77.2/dist/250" -o /tmp/aircraft.json || true
+          if [ -s /tmp/aircraft.json ] && python3 -c "import json; d=json.load(open('/tmp/aircraft.json')); assert isinstance(d.get('ac'),list)" 2>/dev/null; then
+            python3 - <<'PY'
+          import json,time
+          d=json.load(open('/tmp/aircraft.json')); d['snapshot_time']=int(time.time()*1000)
+          json.dump(d,open('data/aircraft.json','w'),separators=(',',':'))
+          print('Aircraft snapshot:',len(d.get('ac',[])))
+          PY
+          else
+            echo '{"ac":[],"snapshot_time":0,"error":"Aircraft provider temporarily unavailable"}' > data/aircraft.json
+            echo "Aircraft API temporarily unavailable; publishing an explicit empty snapshot."
+          fi
+      - name: Save refreshed satellite cache
+        if: steps.feeds.outputs.sat_updated == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/satellites.json
+          key: sat-elements-${{ github.run_id }}
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
