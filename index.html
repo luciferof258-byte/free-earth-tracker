@@ -51,14 +51,24 @@ const earth=Globe()(document.getElementById('globeViz'))
  .htmlLat(d=>d.lat).htmlLng(d=>d.lng).htmlAltitude(d=>d.kind==='satellite'?Math.max(.035,Math.min(.55,(d.altitudeKm||500)/6371)):.012)
  .htmlElement(d=>{
   const el=document.createElement('div');
-  el.textContent=d.kind==='satellite'?'🛰️':'✈️';
-  el.style.cssText='font-size:'+(d.kind==='satellite'?'13px':'18px')+';line-height:1;cursor:pointer;filter:drop-shadow(0 0 5px '+(d.kind==='satellite'?'#52d9ff':'#ffbd59')+');transform:translate(-50%,-50%);user-select:none;';
+  const isSat=d.kind==='satellite';
+  el.className=isSat?'track-icon satellite-icon':'track-icon aircraft-icon';
+  el.innerHTML=isSat
+   ? '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#08263b" stroke="#52d9ff" stroke-width="2"/><path d="M7 18l10-2 5-10 3 1-2 9 9 4 1 3-11-2-5 9-2-1 2-10-10 2z" fill="#baf4ff" stroke="#52d9ff" stroke-width="1"/></svg>'
+   : '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#3b2608" stroke="#ffbd59" stroke-width="2"/><path d="M19 5h3l2 12 10 6v3l-11-3-1 10h-3l-1-10-11 3v-3l10-6z" fill="#fff0c9" stroke="#ffbd59" stroke-width="1"/></svg>';
+  el.style.cssText='width:'+(isSat?'25px':'29px')+';height:'+(isSat?'25px':'29px')+';cursor:pointer;transform:translate(-50%,-50%);filter:drop-shadow(0 0 5px '+(isSat?'#52d9ff':'#ffbd59')+');user-select:none;pointer-events:auto;';
+  el.querySelector('svg').style.cssText='width:100%;height:100%;display:block;';
   el.title=d.label||d.name||'Tracked object';
   el.addEventListener('click',ev=>{ev.stopPropagation();showDetail(d);});
   return el;
  }).htmlElementVisibility(()=>true);
 earth.pointOfView({lat:28.6,lng:77.2,altitude:2.15},0);
-earth.controls().autoRotate=false;
+const globeControls=earth.controls();
+globeControls.autoRotate=false;
+globeControls.autoRotateSpeed=0;
+globeControls.enableDamping=false;
+globeControls.update();
+
 let sats=[],planes=[],center={lat:28.6,lon:77.2},lastSat=0,lastAir=0;
 const now=()=>new Date().toLocaleTimeString();
 function showDetail(d){
@@ -136,7 +146,11 @@ $('refresh').addEventListener('click',refreshAll);
 $('showSat').addEventListener('change',redraw);$('showAir').addEventListener('change',redraw);
 $('locate').addEventListener('click',()=>{if(!navigator.geolocation){$('notice').textContent='Location is not supported by this browser.';return;}navigator.geolocation.getCurrentPosition(p=>{earth.pointOfView({lat:p.coords.latitude,lng:p.coords.longitude,altitude:2},1200);$('notice').textContent='Globe centered on your location. The free aircraft snapshot still covers the Delhi region (250 NM).';},()=>{$('notice').textContent='Location permission was not granted; showing the Delhi-region view.';});});
 await refreshAll();
-setInterval(recalcSatellites,1000);
+setInterval(()=>{
+ globeControls.autoRotate=false;
+ globeControls.autoRotateSpeed=0;
+ recalcSatellites();
+},1000);
 setInterval(updateAircraftPositions,1000);
 setInterval(loadAircraft,30000);
 </script>
