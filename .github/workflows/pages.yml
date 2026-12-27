@@ -21,32 +21,32 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Restore cached satellite elements
-        id: sat-cache
+      - name: Restore satellite cache
         uses: actions/cache/restore@v4
         with:
-          path: .cache/satellites.json
+          path: .cache/
           key: sat-elements-${{ github.run_id }}
           restore-keys: |
             sat-elements-
-      - name: Fetch public tracking snapshots
-        id: feeds
-        shell: bash
+      - name: Check satellite cache age
+        id: satcheck
         run: |
-          mkdir -p data .cache
           python3 - <<'PY'
-          import json, os, time
-          p='.cache/satellites.json'
-          stale=True
-          if os.path.exists(p):
-              stale=(time.time()-os.path.getmtime(p)) >= 7200
-          print('SAT_STALE='+str(stale).lower())
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('sat_stale='+str(stale).lower()+'\\n')
+          import os,time
+          stamp='.cache/fetched_at.txt'
+          stale=not os.path.exists(stamp) or time.time()-float(open(stamp).read().strip()) >= 7200
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('stale='+str(stale).lower()+'\\n')
+          print('Satellite cache stale:',stale)
           PY
-          if [ "${{ steps.feeds.outputs.sat_stale }}" = "true" ] || [ ! -s .cache/satellites.json ]; then
-            curl -fLsS --retry 2 -A "FreeEarthTracker/1.0" "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=CSV" -o /tmp/sats.csv
-            python3 - <<'PY'
-          import csv, json
+      - name: Fetch and convert CelesTrak OMM CSV
+        id: satfetch
+        if: steps.satcheck.outputs.stale == 'true'
+        run: |
+          mkdir -p .cache data
+          curl -fLsS --retry 2 -A "FreeEarthTracker/1.0" "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=CSV" -o /tmp/sats.csv
+          python3 - <<'PY'
+          import csv,json,time
           required=['OBJECT_NAME','OBJECT_ID','EPOCH','MEAN_MOTION','ECCENTRICITY','INCLINATION','RA_OF_ASC_NODE','ARG_OF_PERICENTER','MEAN_ANOMALY','EPHEMERIS_TYPE','CLASSIFICATION_TYPE','NORAD_CAT_ID','ELEMENT_SET_NO','REV_AT_EPOCH','BSTAR','MEAN_MOTION_DOT','MEAN_MOTION_DDOT']
           numeric={'MEAN_MOTION','ECCENTRICITY','INCLINATION','RA_OF_ASC_NODE','ARG_OF_PERICENTER','MEAN_ANOMALY','EPHEMERIS_TYPE','NORAD_CAT_ID','ELEMENT_SET_NO','REV_AT_EPOCH','BSTAR','MEAN_MOTION_DOT','MEAN_MOTION_DDOT'}
           out=[]
@@ -64,16 +64,19 @@ jobs:
                       out.append(obj)
           if not out: raise SystemExit('CelesTrak CSV contained no usable OMM records')
           with open('.cache/satellites.json','w') as f: json.dump(out,f,separators=(',',':'))
+          open('.cache/fetched_at.txt','w').write(str(time.time()))
           print('Prepared',len(out),'satellite OMM records')
           PY
-            touch .cache/satellites.json
-            echo "sat_updated=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "sat_updated=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+      - name: Ensure satellite snapshot exists
+        run: |
+          mkdir -p data
+          test -s .cache/satellites.json || (echo "No satellite cache available" && exit 1)
           cp .cache/satellites.json data/satellites.json
-          curl -fLsS --retry 1 -A "FreeEarthTracker/1.0 (public educational tracker)" "https://opendata.adsb.fi/api/v3/lat/28.6/lon/77.2/dist/250" -o /tmp/aircraft.json || true
-          if [ -s /tmp/aircraft.json ] && python3 -c "import json; d=json.load(open('/tmp/aircraft.json')); assert isinstance(d.get('ac'),list)" 2>/dev/null; then
+      - name: Fetch aircraft snapshot from adsb.fi
+        run: |
+          mkdir -p data
+          if curl -fLsS --retry 1 -A "FreeEarthTracker/1.0 (public educational tracker)" "https://opendata.adsb.fi/api/v3/lat/28.6/lon/77.2/dist/250" -o /tmp/aircraft.json && python3 -c "import json; d=json.load(open('/tmp/aircraft.json')); assert isinstance(d.get('ac'),list)"; then
             python3 - <<'PY'
           import json,time
           d=json.load(open('/tmp/aircraft.json')); d['snapshot_time']=int(time.time()*1000)
@@ -82,13 +85,13 @@ jobs:
           PY
           else
             echo '{"ac":[],"snapshot_time":0,"error":"Aircraft provider temporarily unavailable"}' > data/aircraft.json
-            echo "Aircraft API temporarily unavailable; publishing an explicit empty snapshot."
+            echo "Aircraft provider unavailable on this run."
           fi
-      - name: Save refreshed satellite cache
-        if: steps.feeds.outputs.sat_updated == 'true'
+      - name: Save satellite cache
+        if: steps.satfetch.outputs.updated == 'true'
         uses: actions/cache/save@v4
         with:
-          path: .cache/satellites.json
+          path: .cache/
           key: sat-elements-${{ github.run_id }}
       - name: Configure Pages
         uses: actions/configure-pages@v5
