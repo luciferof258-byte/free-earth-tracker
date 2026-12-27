@@ -61,13 +61,17 @@ const earth=Globe()(document.getElementById('globeViz'))
   el.title=d.label||d.name||'Tracked object';
   el.addEventListener('click',ev=>{ev.stopPropagation();showDetail(d);});
   return el;
- }).htmlElementVisibility(()=>true);
+ });
 earth.pointOfView({lat:28.6,lng:77.2,altitude:2.15},0);
-const globeControls=earth.controls();
-globeControls.autoRotate=false;
-globeControls.autoRotateSpeed=0;
-globeControls.enableDamping=false;
-globeControls.update();
+const globeControls=earth.controls?.();
+if(globeControls){
+ globeControls.autoRotate=false;
+ globeControls.autoRotateSpeed=0;
+ globeControls.enableDamping=false;
+ if(typeof globeControls.update==='function') globeControls.update();
+}
+window.addEventListener('error',e=>{$('statusText').textContent='APP ERROR: '+(e.message||'JavaScript error');$('notice').textContent='Tracker error: '+(e.message||'JavaScript error');});
+window.addEventListener('unhandledrejection',e=>{$('statusText').textContent='DATA ERROR';$('notice').textContent='Tracker startup error: '+String(e.reason?.message||e.reason||'unknown');});
 
 let sats=[],planes=[],center={lat:28.6,lon:77.2},lastSat=0,lastAir=0;
 const now=()=>new Date().toLocaleTimeString();
@@ -145,10 +149,14 @@ async function refreshAll(){ $('notice').textContent='Refreshing public tracking
 $('refresh').addEventListener('click',refreshAll);
 $('showSat').addEventListener('change',redraw);$('showAir').addEventListener('change',redraw);
 $('locate').addEventListener('click',()=>{if(!navigator.geolocation){$('notice').textContent='Location is not supported by this browser.';return;}navigator.geolocation.getCurrentPosition(p=>{earth.pointOfView({lat:p.coords.latitude,lng:p.coords.longitude,altitude:2},1200);$('notice').textContent='Globe centered on your location. The free aircraft snapshot still covers the Delhi region (250 NM).';},()=>{$('notice').textContent='Location permission was not granted; showing the Delhi-region view.';});});
+$('statusText').textContent='LOADING DATA SNAPSHOTS…';
 await refreshAll();
+if(!satRecords.length && !planes.length){
+ $('statusText').textContent='DATA FILES NOT RECEIVED';
+ $('notice').textContent='No tracking snapshots received. Tap Refresh data or retry shortly.';
+}
 setInterval(()=>{
- globeControls.autoRotate=false;
- globeControls.autoRotateSpeed=0;
+ if(globeControls){globeControls.autoRotate=false;globeControls.autoRotateSpeed=0;}
  recalcSatellites();
 },1000);
 setInterval(updateAircraftPositions,1000);
