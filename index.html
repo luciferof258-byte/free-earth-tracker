@@ -27,7 +27,7 @@ header{position:absolute;z-index:5;top:14px;left:16px;right:16px;display:flex;al
 <div id="globeViz"></div>
 <header><div class="brand"><b>EARTH / TRACKER</b><small>OPEN DATA · REAL ORBITAL ELEMENTS</small></div><div class="status"><span id="health" class="dot"></span><span id="statusText">CONNECTING TO OPEN DATA…</span></div></header>
 <aside class="panel">
-<h2>GLOBAL OBJECT TRACKING</h2>
+<h2>GLOBAL OBJECT TRACKING</h2><div style="font-size:9px;color:#9ab0c8;margin:-7px 0 10px">Aircraft feed coverage: Delhi region · 250 NM</div>
 <div class="metric"><span>Tracked satellites</span><strong class="cyan" id="satCount">—</strong></div>
 <div class="metric"><span>Aircraft in range</span><strong class="amber" id="airCount">—</strong></div>
 <div class="metric"><span>Last orbital update</span><span id="satTime">Waiting</span></div>
@@ -35,7 +35,7 @@ header{position:absolute;z-index:5;top:14px;left:16px;right:16px;display:flex;al
 <label class="toggle"><input id="showSat" type="checkbox" checked> Satellites</label>
 <label class="toggle"><input id="showAir" type="checkbox" checked> Aircraft</label>
 <div class="actions"><button id="refresh">Refresh data</button><button id="locate">Use my location</button></div>
-<div class="legend"><span><i class="swatch" style="background:#52d9ff"></i>Satellite</span><span><i class="swatch" style="background:#ffbd59"></i>Aircraft</span></div>
+<div class="legend"><span><i class="swatch" style="background:#52d9ff"></i>Satellite</span><span><i class="swatch" style="background:#ffbd59"></i>Aircraft</span></div><div style="font-size:9px;color:#9ab0c8;margin-top:8px">Aircraft data: <a href="https://adsb.fi" target="_blank" rel="noopener" style="color:#9bc8ed">adsb.fi</a></div>
 </aside>
 <div id="detail"><b>SELECT AN OBJECT</b><span>Tap a satellite or aircraft marker to inspect its available data.</span></div>
 <div id="notice">Loading the 3D Earth and public tracking feeds…</div>
@@ -51,9 +51,9 @@ const earth=Globe()(document.getElementById('globeViz'))
  .pointLat(d=>d.lat).pointLng(d=>d.lng).pointAltitude(d=>d.kind==='aircraft'?.012:.008)
  .pointRadius(d=>d.kind==='aircraft'?.19:.11).pointColor(d=>d.kind==='aircraft'?'#ffbd59':'#52d9ff')
  .pointLabel(d=>d.label).onPointClick(d=>showDetail(d));
-earth.pointOfView({lat:22,lng:78,altitude:2.15},0);
+earth.pointOfView({lat:28.6,lng:77.2,altitude:2.15},0);
 earth.controls().autoRotate=true;earth.controls().autoRotateSpeed=.28;
-let sats=[],planes=[],center={lat:22,lon:78},lastSat=0,lastAir=0;
+let sats=[],planes=[],center={lat:28.6,lon:77.2},lastSat=0,lastAir=0;
 const now=()=>new Date().toLocaleTimeString();
 function showDetail(d){
  $('detail').innerHTML='<b>'+escapeHtml(d.name||d.flight||'Tracked object')+'</b><span>'+escapeHtml(d.kind==='satellite'?'Satellite · NORAD '+d.norad:'Aircraft · '+(d.flight||d.hex||'Unknown flight'))+'</span><br><span>Latitude: '+Number(d.lat).toFixed(3)+'° · Longitude: '+Number(d.lng).toFixed(3)+'°</span>'+(d.extra?'<br><span>'+escapeHtml(d.extra)+'</span>':'');
@@ -116,7 +116,7 @@ async function loadAircraft(){
 async function refreshAll(){ $('notice').textContent='Refreshing public tracking feeds…';await Promise.allSettled([refreshSat(),loadAircraft()]);}
 $('refresh').addEventListener('click',refreshAll);
 $('showSat').addEventListener('change',redraw);$('showAir').addEventListener('change',redraw);
-$('locate').addEventListener('click',()=>{if(!navigator.geolocation){$('notice').textContent='Location is not supported by this browser.';return;}navigator.geolocation.getCurrentPosition(p=>{center={lat:p.coords.latitude,lon:p.coords.longitude};earth.pointOfView({lat:center.lat,lng:center.lon,altitude:2},1200);loadAircraft();},()=>{$('notice').textContent='Location permission was not granted; using the default India-centered view.';});});
+$('locate').addEventListener('click',()=>{if(!navigator.geolocation){$('notice').textContent='Location is not supported by this browser.';return;}navigator.geolocation.getCurrentPosition(p=>{earth.pointOfView({lat:p.coords.latitude,lng:p.coords.longitude,altitude:2},1200);$('notice').textContent='Globe centered on your location. The free aircraft snapshot still covers the Delhi region (250 NM).';},()=>{$('notice').textContent='Location permission was not granted; showing the Delhi-region view.';});});
 await refreshAll();
 setInterval(recalcSatellites,5000);
 setInterval(loadAircraft,60000);
