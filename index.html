@@ -72,17 +72,16 @@ function updateHealth(){
 }
 async function loadSatellites(){
  try{
-  const url='https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle';
-  const res=await fetch(url,{cache:'no-store'});if(!res.ok)throw new Error('CelesTrak HTTP '+res.status);
-  const raw=await res.text();const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),next=[];
-  for(let i=0;i+2<lines.length;i++){
-   if(!lines[i+1].startsWith('1 ')||!lines[i+2].startsWith('2 '))continue;
-   try{const rec=satellite.twoline2satrec(lines[i+1],lines[i+2]);if(rec.error)continue;next.push({name:lines[i].replace(/^0 /,''),norad:lines[i+1].slice(2,7).trim(),satrec:rec});i+=2;}catch{}
-  }
-  sats=next.map(s=>position(s)).filter(Boolean);lastSat=Date.now();$('satTime').textContent=now();redraw();updateHealth();
-  $('notice').textContent='Satellite positions calculated from current CelesTrak orbital elements.';
- }catch(e){$('notice').textContent='Satellite feed unavailable right now: '+e.message+' — retry with Refresh data.';console.warn(e);}
+  const res=await fetch('./data/satellites.json?ts='+Date.now(),{cache:'no-store'});
+  if(!res.ok)throw Error('Snapshot HTTP '+res.status);
+  const data=await res.json();
+  if(!Array.isArray(data)||!data.length)throw Error('Satellite snapshot is empty');
+  satRecords=data.map(o=>({name:o.OBJECT_NAME||('NORAD '+o.NORAD_CAT_ID),norad:String(o.NORAD_CAT_ID||''),satrec:satellite.json2satrec(o)}));
+  recalcSatellites();
+  $('notice').textContent='Satellite positions calculated from CelesTrak OMM orbital data.';
+ }catch(e){$('satTime').textContent='Unavailable';$('notice').textContent='Satellite snapshot unavailable: '+e.message;console.warn(e);}
 }
+
 function position(s){
  try{
   const date=new Date(),pv=satellite.propagate(s.satrec,date);if(!pv.position||typeof pv.position==='boolean')return null;
@@ -93,14 +92,7 @@ function position(s){
  }catch{return null;}
 }
 let satRecords=[];
-async function refreshSat(){
- try{
-  const res=await fetch('https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);
-  const lines=(await res.text()).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);satRecords=[];
-  for(let i=0;i+2<lines.length;i++)if(lines[i+1]?.startsWith('1 ')&&lines[i+2]?.startsWith('2 ')){try{satRecords.push({name:lines[i].replace(/^0 /,''),norad:lines[i+1].slice(2,7).trim(),satrec:satellite.twoline2satrec(lines[i+1],lines[i+2])});i+=2;}catch{}}
-  recalcSatellites();
- }catch(e){$('notice').textContent='Could not load satellite feed. '+e.message;console.warn(e);}
-}
+async function refreshSat(){await loadSatellites();}
 function recalcSatellites(){
  const date=new Date();sats=satRecords.map(s=>{
   try{const pv=satellite.propagate(s.satrec,date);if(!pv.position||typeof pv.position==='boolean')return null;const geo=satellite.eciToGeodetic(pv.position,satellite.gstime(date));const lat=satellite.degreesLat(geo.latitude),lng=satellite.degreesLong(geo.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lng))return null;return {kind:'satellite',name:s.name,norad:s.norad,lat,lng,label:s.name+' · NORAD '+s.norad,extra:'Altitude: '+Math.round(geo.height)+' km'};}catch{return null;}
@@ -108,27 +100,18 @@ function recalcSatellites(){
  lastSat=Date.now();$('satTime').textContent=now();redraw();updateHealth();
 }
 async function loadAircraft(){
- const path=(base)=>base+'/v2/point/'+center.lat.toFixed(3)+'/'+center.lon.toFixed(3)+'/250';
- const urls=[
-  'https://api.airplanes.live'+path(''),
-  'https://api.adsb.lol/v2/lat/'+center.lat.toFixed(3)+'/lon/'+center.lon.toFixed(3)+'/dist/250'
- ];
- let errors=[];
- for(const url of urls){
-  try{
-   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
-   const res=await fetch(url,{cache:'no-store',signal:controller.signal});clearTimeout(timer);
-   if(!res.ok)throw Error('HTTP '+res.status);
-   const data=await res.json();
-   const rows=data.ac||data.aircraft||[];
-   planes=rows.filter(a=>Number.isFinite(Number(a.lat))&&Number.isFinite(Number(a.lon))).map(a=>({kind:'aircraft',name:(a.flight||'').trim()||a.hex,flight:(a.flight||'').trim(),hex:a.hex,lat:Number(a.lat),lng:Number(a.lon),label:((a.flight||'').trim()||a.hex)+' · '+(a.alt_baro??'alt n/a'),extra:'Altitude: '+(a.alt_baro??'unknown')+' · Speed: '+(a.gs??'unknown')+' kt · Track: '+(a.track??'unknown')+'°'}));
-   lastAir=Date.now();$('airTime').textContent=now();redraw();updateHealth();
-   $('notice').textContent=planes.length?'Live aircraft feed connected ('+planes.length+' aircraft within 250 nm).':'Aircraft feed connected; no aircraft reported within 250 nautical miles.';
-   return;
-  }catch(e){errors.push(e.name==='AbortError'?'request timed out':e.message);console.warn('Aircraft source failed',url,e);}
- }
- planes=[];$('airTime').textContent='Unavailable';redraw();
- $('notice').textContent='Aircraft feeds could not be reached from this browser/network ('+errors.join('; ')+'). Try Refresh data or switch network.';
+ try{
+  const res=await fetch('./data/aircraft.json?ts='+Date.now(),{cache:'no-store'});
+  if(!res.ok)throw Error('Snapshot HTTP '+res.status);
+  const data=await res.json();
+  const rows=data.ac||data.aircraft||[];
+  planes=rows.filter(a=>Number.isFinite(Number(a.lat))&&Number.isFinite(Number(a.lon))).map(a=>({kind:'aircraft',name:(a.flight||'').trim()||a.hex,flight:(a.flight||'').trim(),hex:a.hex,lat:Number(a.lat),lng:Number(a.lon),label:((a.flight||'').trim()||a.hex)+' · '+(a.alt_baro??'alt n/a'),extra:'Altitude: '+(a.alt_baro??'unknown')+' · Speed: '+(a.gs??'unknown')+' kt · Track: '+(a.track??'unknown')+'°'}));
+  const stamp=Number(data.snapshot_time||data.now||0);
+  lastAir=stamp?stamp:Date.now();
+  $('airTime').textContent=stamp?new Date(stamp).toLocaleTimeString():now();
+  redraw();updateHealth();
+  $('notice').textContent=planes.length?'Aircraft snapshot loaded ('+planes.length+' aircraft in the Delhi-region coverage area).':'Aircraft feed is connected; no aircraft were present in the snapshot.';
+ }catch(e){planes=[];$('airTime').textContent='Unavailable';redraw();$('notice').textContent='Aircraft snapshot unavailable: '+e.message;console.warn(e);}
 }
 async function refreshAll(){ $('notice').textContent='Refreshing public tracking feeds…';await Promise.allSettled([refreshSat(),loadAircraft()]);}
 $('refresh').addEventListener('click',refreshAll);
@@ -136,6 +119,6 @@ $('showSat').addEventListener('change',redraw);$('showAir').addEventListener('ch
 $('locate').addEventListener('click',()=>{if(!navigator.geolocation){$('notice').textContent='Location is not supported by this browser.';return;}navigator.geolocation.getCurrentPosition(p=>{center={lat:p.coords.latitude,lon:p.coords.longitude};earth.pointOfView({lat:center.lat,lng:center.lon,altitude:2},1200);loadAircraft();},()=>{$('notice').textContent='Location permission was not granted; using the default India-centered view.';});});
 await refreshAll();
 setInterval(recalcSatellites,5000);
-setInterval(loadAircraft,30000);
+setInterval(loadAircraft,60000);
 </script>
 </body></html>
