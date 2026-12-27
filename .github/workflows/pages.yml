@@ -36,7 +36,7 @@ jobs:
           stamp='.cache/fetched_at.txt'
           stale=not os.path.exists(stamp) or time.time()-float(open(stamp).read().strip()) >= 7200
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-              f.write('stale='+str(stale).lower()+'\\n')
+              f.write('stale='+str(stale).lower()+'\n')
           print('Satellite cache stale:',stale)
           PY
       - name: Fetch and convert CelesTrak OMM CSV
